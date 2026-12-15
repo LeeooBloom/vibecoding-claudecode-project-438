@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Время встречи</title>
+<style>
+:root { font: 16px system-ui, sans-serif; color: #172d28; background: #eaf1eb; }
+body { margin: 0; }
+header { padding: 18px 24px; background: #12392e; color: white; font-weight: 700; }
+main { width: min(620px, calc(100% - 32px)); margin: 44px auto; }
+section { padding: clamp(20px, 5vw, 36px); border: 1px solid #bfcec3; background: white; border-radius: 20px; }
+h1 { margin-top: 0; }
+label { display: block; margin: 12px 0; }
+.choice { padding: 12px; border: 1px solid #bfcec3; border-radius: 9px; }
+.choice:has(input:checked) { background: #eaf1eb; border-color: #216147; }
+button, input { font: inherit; }
+button { margin: 4px 8px 4px 0; padding: 10px 12px; border: none; border-radius: 8px; background: #216147; color: white; cursor: pointer; }
+button:disabled { opacity: .5; cursor: default; }
+input:not([type=checkbox],[type=radio]) { display: block; margin-top: 5px; padding: 7px; }
+a { color: #216147; }
+[role=alert] { color: #a2262f; }
+[hidden] { display: none; }
+</style>
+</head>
+<body>
+<header>Время встречи</header>
+<main>
+<section id="create">
+<h1>Создать опрос</h1>
+<p>Предложите минимум два варианта. Москва (UTC+3).</p>
+<form id="create-form">
+<div id="slots"></div>
+<p id="slot-error" role="alert" hidden>Добавьте два разных варианта времени.</p>
+<button type="button" id="add">Добавить вариант</button><button>Создать опрос</button>
+</form>
+</section>
+<section id="summary" hidden>
+<h1>Сводка ответов</h1>
+<p>Москва (UTC+3)</p>
+<button id="copy">Копировать ссылку</button><a href="#vote">Открыть как участник</a>
+<p id="copy-status" role="status"></p>
+<div id="summary-options"></div>
+<p id="confirmed" role="status"></p>
+<button id="confirm" disabled>Подтвердить время</button>
+</section>
+<section id="vote" hidden>
+<h1>Выберите время</h1>
+<p>Москва (UTC+3)</p>
+<form id="vote-form">
+<label>Ваше имя<input id="name" aria-describedby="name-error"></label>
+<p id="name-error" role="alert" hidden>Укажите имя</p>
+<div id="vote-options"></div>
+<p id="choice-error" role="alert" hidden>Отметьте хотя бы один вариант</p>
+<button>Отправить ответ</button>
+</form>
+<p id="accepted" role="status" hidden>Ответ принят</p>
+<a href="#summary">К сводке · режим демонстрации</a>
+</section>
+<section id="result" hidden>
+<h1>Время подтверждено</h1>
+<p id="final-time"></p>
+<p>Москва (UTC+3)</p>
+</section>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+const key = 'meeting-prototype';
+const format = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'long', timeStyle: 'short', timeZone: 'Europe/Moscow' });
+const labelTime = value => format.format(new Date(value + '+03:00'));
+let poll;
+let selected;
+function save() { localStorage.setItem(key, JSON.stringify(poll)); }
+
+function addSlot() {
+  const parent = byId('slots');
+  const label = document.createElement('label');
+  label.textContent = 'Вариант ' + (parent.children.length + 1);
+  const input = document.createElement('input');
+  input.type = 'datetime-local';
+  label.append(input);
+  parent.append(label);
+}
+
+function show() {
+  poll = JSON.parse(localStorage.getItem(key) || 'null');
+  const route = location.hash;
+  const screen = !poll ? 'create' : route === '#summary' ? 'summary' :
+    route === '#vote' ? (poll.confirmed ? 'result' : 'vote') : 'create';
+  document.querySelectorAll('main section').forEach(section => {
+    section.hidden = section.id !== screen;
+  });
+  if (screen === 'summary' || screen === 'vote') {
+    const list = byId(screen + '-options');
+    list.replaceChildren();
+    for (const slot of poll.slots) {
+      const row = document.createElement('label');
+      row.className = 'choice';
+      const input = document.createElement('input');
+      input.type = screen === 'summary' ? 'radio' : 'checkbox';
+      input.name = screen;
+      input.value = slot;
+      let caption = labelTime(slot);
+      if (screen === 'summary') {
+        const names = poll.replies.filter(reply => reply.slots.includes(slot)).map(reply => reply.name);
+        caption += ' · ' + names.length + ' · ' + (names.join(', ') || 'Нет ответов');
+        input.checked = slot === (poll.confirmed || selected);
+        input.disabled = Boolean(poll.confirmed);
+        input.onchange = () => { selected = slot; byId('confirm').disabled = false; };
+      }
+      row.append(input, ' ', caption);
+      list.append(row);
+    }
+  }
+  if (screen === 'summary') {
+    byId('confirm').disabled = Boolean(poll.confirmed) || !selected;
+    byId('confirmed').textContent = poll.confirmed ? 'Время подтверждено · ' + labelTime(poll.confirmed) : '';
+  }
+  if (screen === 'vote') {
+    byId('vote-form').reset();
+    byId('vote-form').hidden = false;
+    for (const id of ['accepted', 'name-error', 'choice-error']) byId(id).hidden = true;
+  }
+  if (screen === 'result') byId('final-time').textContent = labelTime(poll.confirmed);
+}
+
+addSlot();
+addSlot();
+byId('add').onclick = addSlot;
+byId('create-form').onsubmit = event => {
+  event.preventDefault();
+  const slots = [...new Set([...document.querySelectorAll('#slots input')].map(input => input.value).filter(Boolean))];
+  byId('slot-error').hidden = slots.length >= 2;
+  if (slots.length < 2) return;
+  selected = undefined;
+  byId('copy-status').textContent = '';
+  poll = { slots, replies: [], confirmed: null };
+  save();
+  location.hash = 'summary';
+};
+byId('copy').onclick = async () => {
+  const link = new URL('#vote', location.href).href;
+  try {
+    await navigator.clipboard.writeText(link);
+    byId('copy-status').textContent = 'Ссылка скопирована';
+  } catch {
+    byId('copy-status').textContent = link;
+  }
+};
+byId('vote-form').onsubmit = event => {
+  event.preventDefault();
+  const name = byId('name').value.trim();
+  const slots = [...document.querySelectorAll('#vote-options input:checked')].map(input => input.value);
+  byId('name-error').hidden = Boolean(name);
+  byId('choice-error').hidden = !name || Boolean(slots.length);
+  if (!name) byId('name').focus();
+  if (!name || !slots.length) return;
+  poll.replies.push({ name, slots });
+  save();
+  byId('vote-form').hidden = true;
+  byId('accepted').hidden = false;
+};
+byId('confirm').onclick = () => {
+  poll.confirmed = selected;
+  save();
+  show();
+};
+window.addEventListener('hashchange', show);
+show();
+</script>
+</body>
+</html>
